@@ -2,6 +2,7 @@ package cl.benjamin.jarvis.assistant;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.RemoteException;
 import android.speech.RecognitionService;
 import android.speech.SpeechRecognizer;
 
@@ -13,9 +14,13 @@ import android.speech.SpeechRecognizer;
 public class JarvisRecognitionService extends RecognitionService {
     @Override
     protected void onStartListening(Intent recognizerIntent, Callback listener) {
-        Bundle ready = new Bundle();
-        listener.readyForSpeech(ready);
-        listener.error(SpeechRecognizer.ERROR_CLIENT);
+        try {
+            Bundle ready = new Bundle();
+            listener.readyForSpeech(ready);
+            listener.error(SpeechRecognizer.ERROR_CLIENT);
+        } catch (RemoteException ignored) {
+            // El cliente de reconocimiento dejó de estar disponible.
+        }
     }
 
     @Override
@@ -25,6 +30,10 @@ public class JarvisRecognitionService extends RecognitionService {
 
     @Override
     protected void onStopListening(Callback listener) {
-        listener.error(SpeechRecognizer.ERROR_CLIENT);
+        try {
+            listener.error(SpeechRecognizer.ERROR_CLIENT);
+        } catch (RemoteException ignored) {
+            // El cliente de reconocimiento dejó de estar disponible.
+        }
     }
 }
