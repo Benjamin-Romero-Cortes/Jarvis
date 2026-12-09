@@ -25,6 +25,7 @@ import java.util.Date;
 import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity implements TextToSpeech.OnInitListener {
+    private static final String ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST";
     private static final int REQUEST_SPEECH = 10;
     private static final int REQUEST_MICROPHONE = 11;
 
@@ -47,7 +48,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         autoListen = getIntent().getBooleanExtra("AUTO_LISTEN", false);
 
         if (Intent.ACTION_ASSIST.equals(getIntent().getAction())
-                || Intent.ACTION_VOICE_ASSIST.equals(getIntent().getAction())) {
+                || ACTION_VOICE_ASSIST.equals(getIntent().getAction())) {
             autoListen = true;
         }
     }
@@ -58,7 +59,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         setIntent(intent);
         if (intent.getBooleanExtra("AUTO_LISTEN", false)
                 || Intent.ACTION_ASSIST.equals(intent.getAction())
-                || Intent.ACTION_VOICE_ASSIST.equals(intent.getAction())) {
+                || ACTION_VOICE_ASSIST.equals(intent.getAction())) {
             statusText.postDelayed(this::beginListening, 350);
         }
     }
