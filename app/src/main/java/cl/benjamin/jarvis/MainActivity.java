@@ -2,8 +2,10 @@ package cl.benjamin.jarvis;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.provider.MediaStore;
@@ -37,18 +39,49 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
 
         statusText = findViewById(R.id.statusText);
         Button listenButton = findViewById(R.id.listenButton);
+        Button assistantButton = findViewById(R.id.assistantButton);
         textToSpeech = new TextToSpeech(this, this);
 
         listenButton.setOnClickListener(view -> beginListening());
+        assistantButton.setOnClickListener(view -> requestAssistantRole());
         autoListen = getIntent().getBooleanExtra("AUTO_LISTEN", false);
+
+        if (Intent.ACTION_ASSIST.equals(getIntent().getAction())
+                || Intent.ACTION_VOICE_ASSIST.equals(getIntent().getAction())) {
+            autoListen = true;
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent.getBooleanExtra("AUTO_LISTEN", false)) {
+        if (intent.getBooleanExtra("AUTO_LISTEN", false)
+                || Intent.ACTION_ASSIST.equals(intent.getAction())
+                || Intent.ACTION_VOICE_ASSIST.equals(intent.getAction())) {
             statusText.postDelayed(this::beginListening, 350);
+        }
+    }
+
+    private void requestAssistantRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            RoleManager roleManager = getSystemService(RoleManager.class);
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                if (roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                    respond("JARVIS ya es el asistente predeterminado.");
+                } else {
+                    startActivityForResult(
+                            roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),
+                            12);
+                }
+                return;
+            }
+        }
+
+        try {
+            startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS));
+        } catch (Exception exception) {
+            startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
         }
     }
 
