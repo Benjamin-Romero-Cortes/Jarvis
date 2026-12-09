@@ -1,9 +1,11 @@
 package cl.benjamin.jarvis;
 
 import android.Manifest;
+import android.app.NotificationManager;
 import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
@@ -15,15 +17,19 @@ import android.os.Bundle;
 import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.provider.CalendarContract;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.graphics.Color;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.FrameLayout;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -38,11 +44,15 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import cl.benjamin.jarvis.modes.ModeConfig;
+import cl.benjamin.jarvis.modes.ModeRepository;
+
 public class MainActivity extends AppCompatActivity implements TextToSpeech.OnInitListener {
     private static final String ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST";
     private static final String ACTION_VOICE_COMMAND = "android.intent.action.VOICE_COMMAND";
     private static final int REQUEST_MICROPHONE = 11;
     private static final int REQUEST_CAMERA = 12;
+    private static final int REQUEST_CALENDAR = 13;
 
     private TextView statusText;
     private TextView transcriptText;
@@ -53,26 +63,54 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     private boolean autoListen;
     private boolean torchEnabled;
     private boolean pendingTorch;
+    private boolean listenAfterSpeech;
+    private String pendingModeName;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
-
-        statusText = findViewById(R.id.statusText);
-        transcriptText = findViewById(R.id.transcriptText);
-        listeningIndicator = findViewById(R.id.listeningIndicator);
-        Button listenButton = findViewById(R.id.listenButton);
-        Button assistantButton = findViewById(R.id.assistantButton);
+        if (isHandsFree()) {
+            FrameLayout transparent = new FrameLayout(this);
+            transparent.setBackgroundColor(Color.TRANSPARENT);
+            setContentView(transparent);
+            statusText = new TextView(this);
+            transcriptText = new TextView(this);
+            listeningIndicator = new ProgressBar(this);
+        } else {
+            setContentView(R.layout.activity_main);
+            statusText = findViewById(R.id.statusText);
+            transcriptText = findViewById(R.id.transcriptText);
+            listeningIndicator = findViewById(R.id.listeningIndicator);
+            Button listenButton = findViewById(R.id.listenButton);
+            Button assistantButton = findViewById(R.id.assistantButton);
+            Button modesButton = findViewById(R.id.modesButton);
+            listenButton.setOnClickListener(view -> beginListening());
+            assistantButton.setOnClickListener(view -> requestAssistantRole());
+            modesButton.setOnClickListener(view ->
+                    startActivity(new Intent(this, ModesActivity.class)));
+        }
 
         textToSpeech = new TextToSpeech(this, this);
+        textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String utteranceId) { }
+            @Override public void onError(String utteranceId) { }
+            @Override public void onDone(String utteranceId) {
+                runOnUiThread(() -> {
+                    if (listenAfterSpeech) {
+                        listenAfterSpeech = false;
+                        beginListening();
+                    } else if (isHandsFree()) {
+                        finish();
+                    }
+                });
+            }
+        });
         toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 55);
         configureSpeechRecognizer();
-
-        listenButton.setOnClickListener(view -> beginListening());
-        assistantButton.setOnClickListener(view -> requestAssistantRole());
         autoListen = shouldAutoListen(getIntent());
     }
+
+    protected boolean isHandsFree() { return false; }
 
     private boolean shouldAutoListen(Intent intent) {
         String action = intent.getAction();
@@ -112,6 +150,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
                 } else {
                     statusText.setText("No pude iniciar la escucha. Intente nuevamente.");
                 }
+                if (isHandsFree()) statusText.postDelayed(MainActivity.this::finish, 700);
             }
             @Override public void onResults(Bundle results) {
                 listeningIndicator.setVisibility(View.INVISIBLE);
@@ -157,6 +196,9 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         String command = normalize(spokenText);
         transcriptText.setText("“" + spokenText + "”");
 
+        if (handlePendingConfirmation(command)) return;
+        if (handleModeIntent(command)) return;
+
         if (command.contains("hola") || command.equals("jarvis")) {
             respond(greeting() + ", Benjamin. ¿En qué puedo ayudar?");
         } else if (command.contains("hora")) {
@@ -201,6 +243,145 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         } else {
             respond("Entendí la solicitud, pero esa función todavía no está disponible.");
         }
+    }
+
+    private boolean handlePendingConfirmation(String command) {
+        if (pendingModeName == null) return false;
+        if (containsAny(command, "si", "por supuesto", "hazlo", "activalo", "dale")) {
+            ModeConfig mode = findMode(pendingModeName);
+            pendingModeName = null;
+            if (mode != null) activateMode(mode);
+            return true;
+        }
+        if (containsAny(command, "no", "todavia no", "cancelar", "mejor no")) {
+            pendingModeName = null;
+            respond("Entendido, señor. No lo activaré.");
+            return true;
+        }
+        respondAndContinue("No entendí la confirmación. ¿Desea que lo active?");
+        return true;
+    }
+
+    private boolean handleModeIntent(String command) {
+        boolean explicitVerb = containsAny(command, "activa", "activar", "inicia", "iniciar",
+                "pon el modo", "enciende el modo");
+        boolean arrivalContext = containsAny(command, "llegando", "casi llego", "ya llegue",
+                "estoy en", "entrando", "comenzar", "empiezo", "preparame");
+
+        for (ModeConfig mode : ModeRepository.load(this)) {
+            String modeName = normalize(mode.name);
+            boolean mentionsName = command.contains(modeName)
+                    || command.contains("modo " + modeName);
+            int hintMatches = 0;
+            for (String hint : mode.hints.split(",")) {
+                String normalizedHint = normalize(hint.trim());
+                if (!normalizedHint.isEmpty() && command.contains(normalizedHint)) hintMatches++;
+            }
+
+            if (explicitVerb && (mentionsName || hintMatches > 0)) {
+                activateMode(mode);
+                return true;
+            }
+            if (hintMatches > 0 && arrivalContext) {
+                if (mode.askWhenInferred) {
+                    pendingModeName = mode.name;
+                    respondAndContinue("¿Quiere que active el modo " + mode.name + ", señor?");
+                } else {
+                    activateMode(mode);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ModeConfig findMode(String name) {
+        for (ModeConfig mode : ModeRepository.load(this)) {
+            if (mode.name.equalsIgnoreCase(name)) return mode;
+        }
+        return null;
+    }
+
+    private void activateMode(ModeConfig mode) {
+        StringBuilder summary = new StringBuilder(mode.response.isEmpty()
+                ? "Activando el modo " + mode.name + "." : mode.response);
+
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (mode.silentPhone) {
+            try { audio.setRingerMode(AudioManager.RINGER_MODE_SILENT); }
+            catch (SecurityException ignored) { }
+        }
+
+        if (mode.doNotDisturb) {
+            NotificationManager notifications =
+                    (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (notifications.isNotificationPolicyAccessGranted()) {
+                notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY);
+            } else if (!isHandsFree()) {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+            } else {
+                summary.append(" Necesito autorización para activar No molestar.");
+            }
+        }
+
+        if (mode.reportBattery) {
+            BatteryManager battery = (BatteryManager) getSystemService(BATTERY_SERVICE);
+            summary.append(" La batería está al ")
+                    .append(battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+                    .append(" por ciento.");
+        }
+
+        if (mode.readCalendar) {
+            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR)
+                    == PackageManager.PERMISSION_GRANTED) {
+                summary.append(" ").append(todayEvents());
+            } else if (!isHandsFree()) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.READ_CALENDAR}, REQUEST_CALENDAR);
+                summary.append(" Autorice el calendario para leer sus eventos.");
+            } else {
+                summary.append(" Abra JARVIS una vez para autorizar el calendario.");
+            }
+        }
+        respond(summary.toString());
+    }
+
+    private String todayEvents() {
+        java.util.Calendar start = java.util.Calendar.getInstance();
+        start.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        start.set(java.util.Calendar.MINUTE, 0);
+        start.set(java.util.Calendar.SECOND, 0);
+        java.util.Calendar end = (java.util.Calendar) start.clone();
+        end.add(java.util.Calendar.DAY_OF_MONTH, 1);
+
+        Uri.Builder builder = CalendarContract.Instances.CONTENT_URI.buildUpon();
+        android.content.ContentUris.appendId(builder, start.getTimeInMillis());
+        android.content.ContentUris.appendId(builder, end.getTimeInMillis());
+        String[] projection = { CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN };
+        StringBuilder events = new StringBuilder();
+        int count = 0;
+        try (Cursor cursor = getContentResolver().query(builder.build(), projection,
+                null, null, CalendarContract.Instances.BEGIN + " ASC")) {
+            if (cursor != null) {
+                while (cursor.moveToNext() && count < 5) {
+                    String title = cursor.getString(0);
+                    long begin = cursor.getLong(1);
+                    if (count == 0) events.append("Para hoy tiene: ");
+                    else events.append("; ");
+                    events.append(title).append(" a las ")
+                            .append(new SimpleDateFormat("HH:mm", locale()).format(new Date(begin)));
+                    count++;
+                }
+            }
+        } catch (Exception ignored) { }
+        if (count == 0) return "No tiene eventos programados para hoy.";
+        return events.append(".").toString();
+    }
+
+    private void respondAndContinue(String message) {
+        listenAfterSpeech = true;
+        respond(message);
     }
 
     private void openRequestedApp(String command) {
