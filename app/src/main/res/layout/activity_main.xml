@@ -1,55 +1,101 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/jarvis_background"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="28dp">
+    android:fillViewport="true">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:letterSpacing="0.25"
-        android:text="J.A.R.V.I.S."
-        android:textColor="@color/jarvis_cyan"
-        android:textSize="32sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/statusText"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:gravity="center"
-        android:text="Listo para asistir"
-        android:textColor="@color/jarvis_text"
-        android:textSize="18sp" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="28dp">
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/listenButton"
-        android:layout_width="220dp"
-        android:layout_height="64dp"
-        android:layout_marginTop="34dp"
-        android:text="HABLAR"
-        android:textSize="18sp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:letterSpacing="0.25"
+            android:text="J.A.R.V.I.S."
+            android:textColor="@color/jarvis_cyan"
+            android:textSize="34sp"
+            android:textStyle="bold" />
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/assistantButton"
-        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-        android:layout_width="280dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:text="USAR COMO ASISTENTE"
-        android:textColor="@color/jarvis_cyan" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:letterSpacing="0.12"
+            android:text="ASISTENTE PERSONAL · ONLINE"
+            android:textColor="#6DA8B7"
+            android:textSize="11sp" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="28dp"
-        android:gravity="center"
-        android:text="Prueba: “¿Qué hora es?”, “batería”, “abre la cámara” o “abre ajustes”."
-        android:textColor="#9CC7D4"
-        android:textSize="14sp" />
+        <ProgressBar
+            android:id="@+id/listeningIndicator"
+            style="?android:attr/progressBarStyleLarge"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:layout_marginTop="30dp"
+            android:indeterminateTint="@color/jarvis_cyan"
+            android:visibility="invisible" />
 
-</LinearLayout>
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:text="Sistemas listos"
+            android:textColor="@color/jarvis_text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/transcriptText"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:text="Mantenga pulsado su audífono o toque el botón"
+            android:textColor="#9CC7D4"
+            android:textSize="15sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/listenButton"
+            android:layout_width="240dp"
+            android:layout_height="64dp"
+            android:layout_marginTop="22dp"
+            android:text="ACTIVAR JARVIS"
+            android:textSize="16sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/assistantButton"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="280dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="ASISTENTE PREDETERMINADO"
+            android:textColor="@color/jarvis_cyan" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="30dp"
+            android:background="#102832"
+            android:lineSpacingExtra="5dp"
+            android:padding="18dp"
+            android:text="PRUEBE ESTAS ÓRDENES\n\n• Abre WhatsApp o Spotify\n• Enciende la linterna\n• Temporizador de 10 minutos\n• Alarma a las 7:30\n• Siguiente canción\n• Busca noticias de tecnología\n• ¿Qué hora es? / ¿Cuánta batería queda?"
+            android:textColor="#BDECF7"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:layout_marginBottom="20dp"
+            android:text="PROTOTIPO 0.5 · BENJAMIN ROMERO"
+            android:textColor="#527784"
+            android:textSize="10sp" />
+    </LinearLayout>
+</ScrollView>
