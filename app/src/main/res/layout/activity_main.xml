@@ -87,6 +87,15 @@
             android:text="MODOS Y RUTINAS"
             android:textColor="@color/jarvis_cyan" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/permissionsButton"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="280dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="PERMISOS INTELIGENTES"
+            android:textColor="@color/jarvis_cyan" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -94,7 +103,7 @@
             android:background="#102832"
             android:lineSpacingExtra="5dp"
             android:padding="18dp"
-            android:text="PRUEBE ESTAS ÓRDENES\n\n• Abre WhatsApp o Spotify\n• Enciende la linterna\n• Temporizador de 10 minutos\n• Alarma a las 7:30\n• Siguiente canción\n• Busca noticias de tecnología\n• ¿Qué hora es? / ¿Cuánta batería queda?"
+            android:text="PRUEBE ESTAS ÓRDENES\n\n• Lee mis notificaciones\n• Envía un SMS a Pablo diciendo…\n• Escribe a Pablo por WhatsApp…\n• Crea un evento mañana a las 15:00\n• Recuérdamelo una hora antes\n• ¿Qué tengo después?"
             android:textColor="#BDECF7"
             android:textSize="14sp" />
 
@@ -103,7 +112,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:layout_marginBottom="20dp"
-            android:text="PROTOTIPO 0.6 · BENJAMIN ROMERO"
+            android:text="PROTOTIPO 0.7 · BENJAMIN ROMERO"
             android:textColor="#527784"
             android:textSize="10sp" />
     </LinearLayout>
