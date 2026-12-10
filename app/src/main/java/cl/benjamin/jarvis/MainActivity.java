@@ -2,6 +2,7 @@ package cl.benjamin.jarvis;
 
 import android.Manifest;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.ComponentName;
@@ -20,6 +21,8 @@ import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.provider.CalendarContract;
+import android.provider.ContactsContract;
+import android.telephony.SmsManager;
 import android.speech.RecognitionListener;
 import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
@@ -47,9 +50,11 @@ import java.util.Map;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.TimeZone;
 
 import cl.benjamin.jarvis.modes.ModeConfig;
 import cl.benjamin.jarvis.modes.ModeRepository;
+import cl.benjamin.jarvis.notifications.JarvisNotificationService;
 
 public class MainActivity extends AppCompatActivity implements TextToSpeech.OnInitListener {
     private static final String ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST";
@@ -57,6 +62,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     private static final int REQUEST_MICROPHONE = 11;
     private static final int REQUEST_CAMERA = 12;
     private static final int REQUEST_CALENDAR = 13;
+    private static final int REQUEST_PRO_PERMISSIONS = 14;
 
     private TextView statusText;
     private TextView transcriptText;
@@ -69,6 +75,24 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     private boolean pendingTorch;
     private boolean listenAfterSpeech;
     private String pendingModeName;
+    private PendingMessage pendingMessage;
+    private PendingEvent pendingEvent;
+    private int conversationTurnsRemaining;
+    private String lastTopic;
+
+    private static class PendingMessage {
+        String contact;
+        String phone;
+        String body;
+        boolean whatsapp;
+    }
+
+    private static class PendingEvent {
+        String title;
+        Long startMillis;
+        int reminderMinutes = 60;
+        String waitingFor;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -97,13 +121,16 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             Button listenButton = findViewById(R.id.listenButton);
             Button assistantButton = findViewById(R.id.assistantButton);
             Button modesButton = findViewById(R.id.modesButton);
-            listenButton.setOnClickListener(view -> beginListening());
+            Button permissionsButton = findViewById(R.id.permissionsButton);
+            listenButton.setOnClickListener(view -> startConversation());
             assistantButton.setOnClickListener(view -> requestAssistantRole());
             modesButton.setOnClickListener(view ->
                     startActivity(new Intent(this, ModesActivity.class)));
+            permissionsButton.setOnClickListener(view -> requestProPermissions());
         }
 
         autoListen = shouldAutoListen(getIntent());
+        if (autoListen) conversationTurnsRemaining = 5;
         textToSpeech = new TextToSpeech(this, this);
         textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String utteranceId) { }
@@ -126,6 +153,11 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
 
     protected boolean isHandsFree() { return false; }
 
+    private void startConversation() {
+        conversationTurnsRemaining = 5;
+        beginListening();
+    }
+
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density);
     }
@@ -142,7 +174,10 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (shouldAutoListen(intent)) statusText.postDelayed(this::beginListening, 250);
+        if (shouldAutoListen(intent)) {
+            conversationTurnsRemaining = 5;
+            statusText.postDelayed(this::beginListening, 250);
+        }
     }
 
     private void configureSpeechRecognizer() {
@@ -164,6 +199,8 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             @Override public void onBufferReceived(byte[] buffer) { }
             @Override public void onEndOfSpeech() { statusText.setText("Procesando…"); }
             @Override public void onError(int error) {
+                conversationTurnsRemaining = 0;
+                listenAfterSpeech = false;
                 listeningIndicator.setVisibility(View.INVISIBLE);
                 if (error == SpeechRecognizer.ERROR_NO_MATCH
                         || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
@@ -178,7 +215,10 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
                 listeningIndicator.setVisibility(View.INVISIBLE);
                 ArrayList<String> matches = results.getStringArrayList(
                         SpeechRecognizer.RESULTS_RECOGNITION);
-                if (matches != null && !matches.isEmpty()) executeCommand(matches.get(0));
+                if (matches != null && !matches.isEmpty()) {
+                    if (conversationTurnsRemaining > 0) conversationTurnsRemaining--;
+                    executeCommand(matches.get(0));
+                }
             }
             @Override public void onPartialResults(Bundle partialResults) {
                 ArrayList<String> partial = partialResults.getStringArrayList(
@@ -241,10 +281,33 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         String command = normalize(spokenText);
         transcriptText.setText("“" + spokenText + "”");
 
+        if (containsAny(command, "eso es todo", "adios jarvis", "gracias jarvis",
+                "termina la conversacion", "puedes irte")) {
+            conversationTurnsRemaining = 0;
+            respond("Entendido, señor. Estaré disponible cuando me necesite.");
+            return;
+        }
+        if (handlePendingConversation(spokenText, command)) return;
         if (handlePendingConfirmation(command)) return;
         if (handleModeIntent(command)) return;
 
-        if (command.contains("hola") || command.equals("jarvis")) {
+        if (containsAny(command, "lee mis notificaciones", "que notificaciones tengo",
+                "resume mis notificaciones", "notificaciones nuevas")) {
+            readNotifications();
+        } else if (isMessageCommand(command)) {
+            prepareMessage(spokenText, command);
+        } else if (isCalendarCreationCommand(command)) {
+            prepareCalendarEvent(spokenText, command);
+        } else if (containsAny(command, "eventos tengo hoy", "que tengo hoy",
+                "agenda de hoy", "calendario de hoy")) {
+            lastTopic = "calendar";
+            respond(eventsForDay(0));
+        } else if (containsAny(command, "eventos tengo manana", "que tengo manana",
+                "agenda de manana", "calendario de manana")
+                || ("calendar".equals(lastTopic) && containsAny(command, "y manana", "manana"))) {
+            lastTopic = "calendar";
+            respond(eventsForDay(1));
+        } else if (command.contains("hola") || command.equals("jarvis")) {
             respond(greeting() + ", Benjamin. ¿En qué puedo ayudar?");
         } else if (command.contains("hora")) {
             respond("Son las " + new SimpleDateFormat("HH:mm", locale()).format(new Date()) + ".");
@@ -288,6 +351,300 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         } else {
             respond("Entendí la solicitud, pero esa función todavía no está disponible.");
         }
+    }
+
+    private boolean handlePendingConversation(String spokenText, String command) {
+        if (pendingMessage != null) {
+            if (isYes(command)) {
+                PendingMessage message = pendingMessage;
+                pendingMessage = null;
+                deliverMessage(message);
+            } else if (isNo(command)) {
+                pendingMessage = null;
+                respond("Mensaje cancelado, señor.");
+            } else {
+                respondAndContinue("¿Desea que envíe ese mensaje? Responda sí o no.");
+            }
+            return true;
+        }
+
+        if (pendingEvent != null) {
+            if ("title".equals(pendingEvent.waitingFor)) {
+                pendingEvent.title = spokenText.trim();
+                pendingEvent.waitingFor = "time";
+                respondAndContinue("¿Para qué día y hora debo programarlo?");
+                return true;
+            }
+            if ("time".equals(pendingEvent.waitingFor)) {
+                Long parsed = parseEventTime(command);
+                if (parsed == null) {
+                    respondAndContinue("No entendí la fecha y hora. Por ejemplo: mañana a las quince horas.");
+                } else {
+                    pendingEvent.startMillis = parsed;
+                    pendingEvent.waitingFor = "confirm";
+                    confirmPendingEvent();
+                }
+                return true;
+            }
+            if ("confirm".equals(pendingEvent.waitingFor)) {
+                if (isYes(command)) {
+                    PendingEvent event = pendingEvent;
+                    pendingEvent = null;
+                    createCalendarEvent(event);
+                } else if (isNo(command)) {
+                    pendingEvent = null;
+                    respond("Evento cancelado, señor.");
+                } else {
+                    respondAndContinue("¿Desea que guarde el evento? Responda sí o no.");
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isYes(String command) {
+        return containsAny(command, "si", "por supuesto", "hazlo", "confirmo", "correcto",
+                "envialo", "guardalo", "dale");
+    }
+
+    private boolean isNo(String command) {
+        return containsAny(command, "no", "cancelar", "cancela", "mejor no", "dejalo");
+    }
+
+    private void readNotifications() {
+        if (!JarvisNotificationService.isConnected()) {
+            respond("Necesito acceso a notificaciones. Abra JARVIS y pulse Permisos inteligentes.");
+            return;
+        }
+        List<String> summaries = JarvisNotificationService.summaries(5);
+        if (summaries.isEmpty()) {
+            respond("No tiene notificaciones pendientes, señor.");
+            return;
+        }
+        StringBuilder message = new StringBuilder("Tiene ").append(summaries.size())
+                .append(summaries.size() == 1 ? " notificación. " : " notificaciones. ");
+        for (int i = 0; i < summaries.size(); i++) {
+            if (i > 0) message.append(" Siguiente: ");
+            message.append(summaries.get(i)).append(".");
+        }
+        respond(message.toString());
+    }
+
+    private boolean isMessageCommand(String command) {
+        return containsAny(command, "envia un mensaje", "manda un mensaje", "envia un sms",
+                "manda un sms", "escribe a", "mensaje por whatsapp");
+    }
+
+    private void prepareMessage(String original, String command) {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
+                != PackageManager.PERMISSION_GRANTED) {
+            respond("Necesito permiso para consultar contactos. Abra JARVIS y pulse Permisos inteligentes.");
+            return;
+        }
+
+        Pattern pattern = Pattern.compile(
+                "(?i)(?:env[ií]a|manda|escribe)(?: un)?(?: mensaje| sms)?\\s+a\\s+(.+?)\\s+(?:diciendo|que diga|con el mensaje)\\s+(.+)");
+        Matcher matcher = pattern.matcher(original.trim());
+        if (!matcher.find()) {
+            respond("Diga, por ejemplo: envía un SMS a Pablo diciendo llegaré tarde.");
+            return;
+        }
+
+        String contact = matcher.group(1).trim();
+        String body = matcher.group(2).trim();
+        boolean whatsapp = command.contains("whatsapp");
+        contact = contact.replaceAll("(?i)\\s+por\\s+whatsapp", "").trim();
+        String phone = resolvePhone(contact);
+        if (phone == null) {
+            respond("No encontré a " + contact + " en sus contactos.");
+            return;
+        }
+
+        pendingMessage = new PendingMessage();
+        pendingMessage.contact = contact;
+        pendingMessage.phone = phone;
+        pendingMessage.body = body;
+        pendingMessage.whatsapp = whatsapp;
+        String channel = whatsapp ? "por WhatsApp" : "por SMS";
+        respondAndContinue("Enviaré a " + contact + " " + channel + ": " + body
+                + ". ¿Desea que continúe?");
+    }
+
+    private String resolvePhone(String name) {
+        String[] projection = { ContactsContract.CommonDataKinds.Phone.NUMBER };
+        String selection = ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?";
+        try (Cursor cursor = getContentResolver().query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection,
+                selection, new String[]{"%" + name + "%"}, null)) {
+            if (cursor != null && cursor.moveToFirst()) return cursor.getString(0);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private void deliverMessage(PendingMessage message) {
+        if (message.whatsapp) {
+            String number = message.phone.replaceAll("[^0-9]", "");
+            if (number.length() == 9) number = "56" + number;
+            Intent whatsapp = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://wa.me/" + number + "?text=" + Uri.encode(message.body)));
+            endConversation();
+            respondThenLaunch("Abriendo WhatsApp con el mensaje preparado, señor.", whatsapp);
+            return;
+        }
+
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
+                != PackageManager.PERMISSION_GRANTED) {
+            respond("Necesito permiso de SMS. Abra JARVIS y pulse Permisos inteligentes.");
+            return;
+        }
+        try {
+            SmsManager sms = SmsManager.getDefault();
+            ArrayList<String> parts = sms.divideMessage(message.body);
+            sms.sendMultipartTextMessage(message.phone, null, parts, null, null);
+            respond("Mensaje enviado a " + message.contact + ", señor.");
+        } catch (Exception exception) {
+            respond("No pude enviar el mensaje.");
+        }
+    }
+
+    private boolean isCalendarCreationCommand(String command) {
+        return containsAny(command, "crea un evento", "crear un evento", "agrega un evento",
+                "programa un evento", "crea una reunion", "agenda una reunion",
+                "crea una cita", "agrega al calendario");
+    }
+
+    private void prepareCalendarEvent(String original, String command) {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.WRITE_CALENDAR)
+                != PackageManager.PERMISSION_GRANTED) {
+            respond("Necesito acceso al calendario. Abra JARVIS y pulse Permisos inteligentes.");
+            return;
+        }
+        pendingEvent = new PendingEvent();
+        pendingEvent.title = parseEventTitle(original);
+        pendingEvent.startMillis = parseEventTime(command);
+        pendingEvent.reminderMinutes = parseReminderMinutes(command);
+
+        if (pendingEvent.title == null || pendingEvent.title.trim().isEmpty()) {
+            pendingEvent.waitingFor = "title";
+            respondAndContinue("¿Cómo quiere llamar al evento?");
+        } else if (pendingEvent.startMillis == null) {
+            pendingEvent.waitingFor = "time";
+            respondAndContinue("¿Para qué día y hora debo programarlo?");
+        } else {
+            pendingEvent.waitingFor = "confirm";
+            confirmPendingEvent();
+        }
+    }
+
+    private String parseEventTitle(String original) {
+        Matcher named = Pattern.compile(
+                "(?i)(?:llamado|titulado|que se llame)\\s+(.+?)(?=\\s+(?:hoy|mañana|el día|el \\d|a las|con recordatorio)|$)")
+                .matcher(original);
+        if (named.find()) return named.group(1).trim();
+        return null;
+    }
+
+    private Long parseEventTime(String command) {
+        Matcher time = Pattern.compile("(?:a las|alas)\\s*(\\d{1,2})(?:[: ](\\d{2}))?")
+                .matcher(command);
+        if (!time.find()) return null;
+        int hour = Integer.parseInt(time.group(1));
+        int minute = time.group(2) == null ? 0 : Integer.parseInt(time.group(2));
+        if (containsAny(command, "de la tarde", "de la noche") && hour < 12) hour += 12;
+        if (hour > 23 || minute > 59) return null;
+
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        calendar.set(java.util.Calendar.SECOND, 0);
+        calendar.set(java.util.Calendar.MILLISECOND, 0);
+        if (command.contains("manana")) calendar.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        Matcher date = Pattern.compile("(?:el|para el)\\s*(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?")
+                .matcher(command);
+        boolean hasExplicitDate = date.find();
+        if (hasExplicitDate) {
+            int day = Integer.parseInt(date.group(1));
+            int month = Integer.parseInt(date.group(2)) - 1;
+            int year = date.group(3) == null ? calendar.get(java.util.Calendar.YEAR)
+                    : Integer.parseInt(date.group(3));
+            if (year < 100) year += 2000;
+            calendar.set(year, month, day);
+        }
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, hour);
+        calendar.set(java.util.Calendar.MINUTE, minute);
+        if (!command.contains("hoy") && !command.contains("manana") && !hasExplicitDate
+                && calendar.getTimeInMillis() < System.currentTimeMillis()) {
+            calendar.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        }
+        return calendar.getTimeInMillis();
+    }
+
+    private int parseReminderMinutes(String command) {
+        Matcher minutes = Pattern.compile("(\\d+)\\s*minutos? antes").matcher(command);
+        if (minutes.find()) return Integer.parseInt(minutes.group(1));
+        Matcher hours = Pattern.compile("(\\d+)\\s*horas? antes").matcher(command);
+        if (hours.find()) return Integer.parseInt(hours.group(1)) * 60;
+        if (command.contains("una hora antes")) return 60;
+        return 60;
+    }
+
+    private void confirmPendingEvent() {
+        Date start = new Date(pendingEvent.startMillis);
+        String when = new SimpleDateFormat("EEEE d 'de' MMMM 'a las' HH:mm", locale())
+                .format(start);
+        respondAndContinue("Crearé el evento " + pendingEvent.title + " para el " + when
+                + " y le avisaré " + reminderDescription(pendingEvent.reminderMinutes)
+                + ". ¿Desea guardarlo?");
+    }
+
+    private String reminderDescription(int minutes) {
+        if (minutes == 60) return "una hora antes";
+        if (minutes % 60 == 0) return (minutes / 60) + " horas antes";
+        return minutes + " minutos antes";
+    }
+
+    private void createCalendarEvent(PendingEvent event) {
+        Long calendarId = firstWritableCalendarId();
+        if (calendarId == null) {
+            respond("No encontré un calendario disponible para guardar el evento.");
+            return;
+        }
+        try {
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(CalendarContract.Events.CALENDAR_ID, calendarId);
+            values.put(CalendarContract.Events.TITLE, event.title);
+            values.put(CalendarContract.Events.DTSTART, event.startMillis);
+            values.put(CalendarContract.Events.DTEND, event.startMillis + 60 * 60 * 1000L);
+            values.put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().getID());
+            values.put(CalendarContract.Events.HAS_ALARM, 1);
+            Uri uri = getContentResolver().insert(CalendarContract.Events.CONTENT_URI, values);
+            if (uri == null) throw new IllegalStateException("No event URI");
+            long eventId = android.content.ContentUris.parseId(uri);
+            android.content.ContentValues reminder = new android.content.ContentValues();
+            reminder.put(CalendarContract.Reminders.EVENT_ID, eventId);
+            reminder.put(CalendarContract.Reminders.MINUTES, event.reminderMinutes);
+            reminder.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT);
+            getContentResolver().insert(CalendarContract.Reminders.CONTENT_URI, reminder);
+            respond("Evento guardado. Se lo recordaré "
+                    + reminderDescription(event.reminderMinutes) + ", señor.");
+        } catch (Exception exception) {
+            respond("No pude guardar el evento en el calendario.");
+        }
+    }
+
+    private Long firstWritableCalendarId() {
+        String[] projection = { CalendarContract.Calendars._ID };
+        String selection = CalendarContract.Calendars.VISIBLE + "=1 AND "
+                + CalendarContract.Calendars.SYNC_EVENTS + "=1";
+        try (Cursor cursor = getContentResolver().query(CalendarContract.Calendars.CONTENT_URI,
+                projection, selection, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) return cursor.getLong(0);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private void endConversation() {
+        conversationTurnsRemaining = 0;
+        listenAfterSpeech = false;
     }
 
     private boolean handlePendingConfirmation(String command) {
@@ -392,7 +749,12 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     }
 
     private String todayEvents() {
+        return eventsForDay(0);
+    }
+
+    private String eventsForDay(int dayOffset) {
         java.util.Calendar start = java.util.Calendar.getInstance();
+        start.add(java.util.Calendar.DAY_OF_MONTH, dayOffset);
         start.set(java.util.Calendar.HOUR_OF_DAY, 0);
         start.set(java.util.Calendar.MINUTE, 0);
         start.set(java.util.Calendar.SECOND, 0);
@@ -412,7 +774,8 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
                 while (cursor.moveToNext() && count < 5) {
                     String title = cursor.getString(0);
                     long begin = cursor.getLong(1);
-                    if (count == 0) events.append("Para hoy tiene: ");
+                    if (count == 0) events.append(dayOffset == 0
+                            ? "Para hoy tiene: " : "Para mañana tiene: ");
                     else events.append("; ");
                     events.append(title).append(" a las ")
                             .append(new SimpleDateFormat("HH:mm", locale()).format(new Date(begin)));
@@ -420,7 +783,9 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
                 }
             }
         } catch (Exception ignored) { }
-        if (count == 0) return "No tiene eventos programados para hoy.";
+        if (count == 0) return dayOffset == 0
+                ? "No tiene eventos programados para hoy."
+                : "No tiene eventos programados para mañana.";
         return events.append(".").toString();
     }
 
@@ -570,6 +935,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     private Locale locale() { return new Locale("es", "CL"); }
 
     private void respondThenLaunch(String message, Intent intent) {
+        endConversation();
         respond(message);
         statusText.postDelayed(() -> {
             try { startActivity(intent); }
@@ -579,6 +945,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
 
     private void respond(String message) {
         statusText.setText(message);
+        if (conversationTurnsRemaining > 0) listenAfterSpeech = true;
         speak(message);
     }
 
@@ -601,6 +968,30 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             }
         }
         startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS));
+    }
+
+    private void requestProPermissions() {
+        List<String> missing = new ArrayList<>();
+        String[] permissions = { Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+                Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR };
+        for (String permission : permissions) {
+            if (ActivityCompat.checkSelfPermission(this, permission)
+                    != PackageManager.PERMISSION_GRANTED) missing.add(permission);
+        }
+        if (!missing.isEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toArray(new String[0]),
+                    REQUEST_PRO_PERMISSIONS);
+        } else {
+            openNotificationAccess();
+        }
+    }
+
+    private void openNotificationAccess() {
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (Exception exception) {
+            respond("No pude abrir el acceso a notificaciones.");
+        }
     }
 
     @Override
@@ -627,6 +1018,8 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             } else if (!granted) {
                 respond("Necesito permiso de cámara para controlar la linterna.");
             }
+        } else if (requestCode == REQUEST_PRO_PERMISSIONS) {
+            openNotificationAccess();
         }
     }
 
