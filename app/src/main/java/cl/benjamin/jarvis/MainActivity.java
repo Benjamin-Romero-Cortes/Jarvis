@@ -4,7 +4,9 @@ import android.Manifest;
 import android.app.NotificationManager;
 import android.app.role.RoleManager;
 import android.content.Intent;
+import android.content.ComponentName;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
@@ -19,6 +21,7 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.provider.CalendarContract;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
@@ -41,6 +44,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -74,6 +78,15 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             transparent.setBackgroundColor(Color.TRANSPARENT);
             setContentView(transparent);
             statusText = new TextView(this);
+            statusText.setText("JARVIS");
+            statusText.setTextColor(Color.rgb(67, 217, 255));
+            statusText.setTextSize(16);
+            statusText.setGravity(android.view.Gravity.CENTER);
+            FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(
+                    dp(150), dp(52), android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+            badge.topMargin = dp(70);
+            statusText.setBackgroundColor(Color.argb(220, 6, 20, 29));
+            transparent.addView(statusText, badge);
             transcriptText = new TextView(this);
             listeningIndicator = new ProgressBar(this);
         } else {
@@ -90,6 +103,7 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
                     startActivity(new Intent(this, ModesActivity.class)));
         }
 
+        autoListen = shouldAutoListen(getIntent());
         textToSpeech = new TextToSpeech(this, this);
         textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String utteranceId) { }
@@ -107,10 +121,14 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         });
         toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 55);
         configureSpeechRecognizer();
-        autoListen = shouldAutoListen(getIntent());
+        if (autoListen) statusText.postDelayed(this::beginListening, 500);
     }
 
     protected boolean isHandsFree() { return false; }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density);
+    }
 
     private boolean shouldAutoListen(Intent intent) {
         String action = intent.getAction();
@@ -132,7 +150,10 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             statusText.setText("No hay un servicio de voz disponible");
             return;
         }
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        ComponentName engine = findExternalRecognitionService();
+        speechRecognizer = engine == null
+                ? SpeechRecognizer.createSpeechRecognizer(this)
+                : SpeechRecognizer.createSpeechRecognizer(this, engine);
         speechRecognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle params) {
                 statusText.setText("Escuchando");
@@ -146,11 +167,12 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
                 listeningIndicator.setVisibility(View.INVISIBLE);
                 if (error == SpeechRecognizer.ERROR_NO_MATCH
                         || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                    statusText.setText("No alcancé a escuchar");
+                    if (isHandsFree()) respond("No alcancé a escuchar, señor.");
+                    else statusText.setText("No alcancé a escuchar");
                 } else {
-                    statusText.setText("No pude iniciar la escucha. Intente nuevamente.");
+                    if (isHandsFree()) respond("No pude iniciar la escucha, señor.");
+                    else statusText.setText("No pude iniciar la escucha. Intente nuevamente.");
                 }
-                if (isHandsFree()) statusText.postDelayed(MainActivity.this::finish, 700);
             }
             @Override public void onResults(Bundle results) {
                 listeningIndicator.setVisibility(View.INVISIBLE);
@@ -165,6 +187,29 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
             }
             @Override public void onEvent(int eventType, Bundle params) { }
         });
+    }
+
+    private ComponentName findExternalRecognitionService() {
+        String configured = Settings.Secure.getString(
+                getContentResolver(), "voice_recognition_service");
+        ComponentName selected = configured == null
+                ? null : ComponentName.unflattenFromString(configured);
+        if (selected != null && !getPackageName().equals(selected.getPackageName())) {
+            return selected;
+        }
+
+        Intent query = new Intent(RecognitionService.SERVICE_INTERFACE);
+        List<ResolveInfo> services = getPackageManager().queryIntentServices(query, 0);
+        ComponentName fallback = null;
+        for (ResolveInfo info : services) {
+            if (info.serviceInfo == null
+                    || getPackageName().equals(info.serviceInfo.packageName)) continue;
+            ComponentName candidate = new ComponentName(
+                    info.serviceInfo.packageName, info.serviceInfo.name);
+            if (info.serviceInfo.packageName.contains("google")) return candidate;
+            if (fallback == null) fallback = candidate;
+        }
+        return fallback;
     }
 
     private void beginListening() {
@@ -563,7 +608,6 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         if (status == TextToSpeech.SUCCESS) {
             textToSpeech.setLanguage(locale());
             textToSpeech.setSpeechRate(0.93f);
-            if (autoListen) statusText.postDelayed(this::beginListening, 300);
         }
     }
 
