@@ -281,9 +281,8 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
         String command = normalize(spokenText);
         transcriptText.setText("“" + spokenText + "”");
 
-        if (containsAny(command, "eso es todo", "adios jarvis", "gracias jarvis",
-                "termina la conversacion", "puedes irte")) {
-            conversationTurnsRemaining = 0;
+        if (isConversationEndCommand(command)) {
+            endConversation();
             respond("Entendido, señor. Estaré disponible cuando me necesite.");
             return;
         }
@@ -645,6 +644,17 @@ public class MainActivity extends AppCompatActivity implements TextToSpeech.OnIn
     private void endConversation() {
         conversationTurnsRemaining = 0;
         listenAfterSpeech = false;
+    }
+
+    private boolean isConversationEndCommand(String command) {
+        String cleanCommand = command.replaceAll("[^a-z0-9 ]", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return cleanCommand.equals("gracias")
+                || cleanCommand.equals("muchas gracias")
+                || containsAny(cleanCommand, "gracias jarvis", "muchas gracias jarvis",
+                "eso es todo", "eso seria todo", "adios jarvis", "hasta luego jarvis",
+                "termina la conversacion", "finaliza la conversacion", "puedes irte");
     }
 
     private boolean handlePendingConfirmation(String command) {
