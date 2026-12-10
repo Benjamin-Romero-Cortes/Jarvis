@@ -37,6 +37,23 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Restaurar firma estable de desarrollo
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: jarvis-stable-debug-keystore-v1
+
+      - name: Crear firma si es la primera compilación estable
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=JARVIS Debug, OU=Development, O=Benjamin Romero, C=CL"
+          fi
+
       - name: Compilar APK de prueba
         run: gradle --no-daemon assembleDebug
 
