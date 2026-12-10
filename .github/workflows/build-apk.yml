@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Evita que dos commits creen claves de desarrollo diferentes al mismo tiempo.
+concurrency:
+  group: jarvis-apk-stable-signing
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
